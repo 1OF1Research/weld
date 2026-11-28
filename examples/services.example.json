@@ -1,0 +1,4 @@
+[
+  {"name": "mail-smtp", "port": 1025, "expect": "220", "revenue": true},
+  {"name": "mail-imap", "port": 1143, "expect": "* OK", "revenue": true}
+]

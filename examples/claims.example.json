@@ -1,0 +1,6 @@
+{
+  "cpu_contains": "AMD EPYC",
+  "cores": 4,
+  "mem_gb_approx": 8.0,
+  "gpu": "none"
+}
