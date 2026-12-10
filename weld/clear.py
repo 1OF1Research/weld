@@ -66,16 +66,50 @@ def emergency_clear(folder, recipes_dir, weld_home, need_bytes=None,
         if _protected(path, weld_home):
             refused.append({"path": path, "reason": "protected"})
             continue
+        if row["alloc_bytes"] is None:
+            refused.append({"path": path,
+                            "reason": "allocated size unmeasured"})
+            continue
         if row["alloc_bytes"] > LARGE_ITEM:
             refused.append({"path": path,
                             "reason": "single item above the large "
                                       "line — a person's decision"})
             continue
+        try:
+            before = os.lstat(path)
+            identity = (before.st_dev, before.st_ino)
+        except OSError:
+            refused.append({"path": path, "reason": "gone on re-check"})
+            continue
         again = classify(path, recipes_dir)
+        try:
+            after = os.lstat(path)
+        except OSError:
+            refused.append({"path": path, "reason": "gone on re-check"})
+            continue
+        if (after.st_dev, after.st_ino) != identity:
+            refused.append({"path": path,
+                            "reason": "a different folder on re-check"})
+            continue
+        if again["alloc_bytes"] is None:
+            refused.append({"path": path,
+                            "reason": "allocated size unmeasured "
+                                      "on re-check"})
+            continue
         if again["class"] not in ("reacquirable", "stale-rebuildable"):
             refused.append({"path": path,
                             "reason": "class changed on re-check: %s"
                                       % again["class"]})
+            continue
+        if again["alloc_bytes"] <= 0:
+            refused.append({"path": path,
+                            "reason": "removal earns no room"})
+            continue
+        if again["alloc_bytes"] > LARGE_ITEM:
+            refused.append({"path": path,
+                            "reason": "single item above the large "
+                                      "line on re-check — a person's "
+                                      "decision"})
             continue
         if live:
             subprocess.run(["rm", "-rf", "--", path], check=False)
@@ -83,9 +117,9 @@ def emergency_clear(folder, recipes_dir, weld_home, need_bytes=None,
                 refused.append({"path": path,
                                 "reason": "removal did not complete"})
                 continue
-        actions.append({"path": path, "bytes": row["alloc_bytes"],
-                        "class": row["class"]})
-        gained += row["alloc_bytes"]
+        actions.append({"path": path, "bytes": again["alloc_bytes"],
+                        "class": again["class"]})
+        gained += again["alloc_bytes"]
     return {"folder": folder, "live": live, "free_before": free,
             "actions": actions, "refused": refused,
             "free_after": _free(folder) if live else free + gained}

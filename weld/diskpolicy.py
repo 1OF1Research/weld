@@ -17,6 +17,7 @@ removes nothing. Live mode is chosen explicitly.
 
 import json
 import os
+import stat
 import subprocess
 import time
 
@@ -72,16 +73,66 @@ def _held(path, held):
     return False
 
 
+def _measure(path):
+    """Measure a whole tree, or return None.
+
+    Returns (allocated, reclaimable, identity). Allocated counts
+    directories, each non-directory inode once, and symlinks as
+    themselves. Reclaimable is narrower: a non-directory inode is
+    credited only when every hard link to it stands inside this
+    candidate, so a link outside, or links spread over candidates,
+    can never inflate the room a removal is said to earn. Zero
+    blocks is a real figure. A corner that cannot be read makes the
+    whole measurement unknown (None), never a partial total: an
+    unmeasured candidate must stay un-clearable.
+    """
+    try:
+        root = os.lstat(path)
+    except OSError:
+        return None
+    identity = (root.st_dev, root.st_ino)
+    if not stat.S_ISDIR(root.st_mode):
+        allocated = root.st_blocks * 512
+        return (allocated, allocated if root.st_nlink == 1 else 0,
+                identity)
+    allocated = 0
+    reclaimable = 0
+    inodes = {}  # (dev, ino) -> [blocks, links seen here, st_nlink]
+    stack = [(path, root)]
+    while stack:
+        cur, cur_st = stack.pop()
+        allocated += cur_st.st_blocks * 512
+        reclaimable += cur_st.st_blocks * 512
+        try:
+            with os.scandir(cur) as entries:
+                for entry in entries:
+                    st = entry.stat(follow_symlinks=False)
+                    if stat.S_ISDIR(st.st_mode):
+                        stack.append((entry.path, st))
+                        continue
+                    key = (st.st_dev, st.st_ino)
+                    seen = inodes.get(key)
+                    if seen is None:
+                        inodes[key] = [st.st_blocks * 512, 1, st.st_nlink]
+                        allocated += st.st_blocks * 512
+                    elif seen[0] != st.st_blocks * 512 or \
+                            seen[2] != st.st_nlink:
+                        return None  # changed mid-scan: unmeasured
+                    else:
+                        seen[1] += 1
+        except OSError:
+            return None
+    for blocks, here, links in inodes.values():
+        if here == links:
+            reclaimable += blocks
+    return (allocated, reclaimable, identity)
+
+
 def _size(path):
-    total = 0
-    for root, _dirs, files in os.walk(path):
-        for f in files:
-            try:
-                st = os.lstat(os.path.join(root, f))
-                total += (st.st_blocks * 512) if st.st_blocks else st.st_size
-            except OSError:
-                pass
-    return total
+    """Allocated bytes in a tree, or None when it cannot be measured
+    whole. See _measure."""
+    measured = _measure(path)
+    return None if measured is None else measured[0]
 
 
 def _entries(path):
@@ -121,24 +172,32 @@ def _clear_from(candidates, held, actions, live, need_bytes, label):
     for path in candidates:
         if _held(path, held):
             continue
-        sized.append((_size(path) if os.path.isdir(path)
-                      else (os.lstat(path).st_blocks * 512
-                            if os.lstat(path).st_blocks
-                            else os.lstat(path).st_size), path))
-    for size, path in sorted(sized, reverse=True):
+        measured = _measure(path)
+        if measured is None or measured[1] <= 0:
+            continue  # unmeasured, or removal earns no room
+        sized.append((measured, path))
+    for measured, path in sorted(sized, key=lambda r: r[0][1],
+                                 reverse=True):
         if gained >= need_bytes:
             break
         if _held(path, held):
+            continue
+        # Fresh whole measurement, same object, same figures, or the
+        # candidate stays for a later pass.
+        if _measure(path) != measured:
             continue
         if live:
             try:
                 _remove(path)
             except OSError:
                 continue
-        actions.append({"class": label, "path": path, "bytes": size})
-        gained += size
+            if os.path.lexists(path):
+                continue
+        actions.append({"class": label, "path": path,
+                        "bytes": measured[1],
+                        "alloc_bytes": measured[0]})
+        gained += measured[1]
     return gained
-
 
 def _build_outputs(home, max_depth=4):
     found = []

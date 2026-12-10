@@ -26,12 +26,18 @@ BUILD_MARKS = ("target", "node_modules", "dist", "build")
 
 
 def allocated(path):
+    """Allocated bytes for a tree, or None when the whole tree cannot
+    be measured. ``du -s -B1`` is deliberate: GNU du's ``-b`` means
+    apparent size, so it would price sparse files by length. A nonzero
+    du exit is unmeasured, never a partial total presented as whole."""
     try:
-        out = subprocess.run(["du", "-sb", path], capture_output=True,
-                             text=True, timeout=120)
-        return int(out.stdout.split()[0])
+        out = subprocess.run(["du", "-s", "-B1", "--", path],
+                             capture_output=True, text=True, timeout=120)
+        if out.returncode == 0:
+            return int(out.stdout.split()[0])
     except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
-        return 0
+        pass
+    return None
 
 
 def _newest_mtime(path):
@@ -118,6 +124,9 @@ def freeze_recipe(path, recipes_dir):
 def classify(path, recipes_dir):
     now = time.time()
     size = allocated(path)
+    if size is None:
+        return {"path": path, "alloc_bytes": None, "class": "unknown",
+                "reason": "allocated size could not be measured whole"}
     newest = _newest_mtime(path)
     age_days = (now - newest) / 86400.0 if newest else None
     base = os.path.basename(path.rstrip("/")).lower()
@@ -158,5 +167,5 @@ def inspect(folder, recipes_dir):
         path = os.path.join(folder, name)
         if os.path.isdir(path) and not os.path.islink(path):
             rows.append(classify(path, recipes_dir))
-    rows.sort(key=lambda r: -r["alloc_bytes"])
+    rows.sort(key=lambda r: -(r["alloc_bytes"] if r["alloc_bytes"] is not None else -1))
     return rows
