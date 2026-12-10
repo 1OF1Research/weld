@@ -154,24 +154,45 @@ def gpu():
 
 def services(registry):
     """Greet each registered service: connect, read its own greeting,
-    compare the expected opening bytes. A service is only ever called
-    down when the service itself refuses or answers wrongly; a seat
-    that cannot reach the port says unverifiable, never down."""
+    compare the expected opening bytes.
+
+    Status is three-valued. A refused connection, or a connection
+    that then fails to greet as expected, is down: the port was
+    reached and no right answer came. Any other failure to connect
+    (a timeout, no route, a wall) is unverifiable, never down: this
+    seat could not reach the port, so it knows nothing about the
+    service. ``up`` is True, False, or None to match."""
     results = []
     for svc in registry or []:
         entry = {"name": svc.get("name"), "port": svc.get("port"),
                  "revenue": bool(svc.get("revenue"))}
         expect = (svc.get("expect") or "").encode()
         try:
-            with socket.create_connection(("127.0.0.1", svc["port"]),
-                                          timeout=4) as sock:
+            sock = socket.create_connection(("127.0.0.1", svc["port"]),
+                                            timeout=4)
+        except ConnectionRefusedError as exc:
+            entry.update(status="down", up=False,
+                         error=type(exc).__name__)
+            results.append(entry)
+            continue
+        except OSError as exc:
+            entry.update(status="unverifiable", up=None,
+                         error=type(exc).__name__)
+            results.append(entry)
+            continue
+        try:
+            with sock:
                 sock.settimeout(4)
                 banner = sock.recv(256)
-            entry["greeting"] = banner.decode(errors="replace").strip()
-            entry["up"] = banner.startswith(expect) if expect else bool(banner)
         except OSError as exc:
-            entry["up"] = False
-            entry["error"] = type(exc).__name__
+            # Reached, then no greeting: that is the service's answer.
+            entry.update(status="down", up=False,
+                         error=type(exc).__name__)
+            results.append(entry)
+            continue
+        entry["greeting"] = banner.decode(errors="replace").strip()
+        entry["up"] = banner.startswith(expect) if expect else bool(banner)
+        entry["status"] = "up" if entry["up"] else "down"
         results.append(entry)
     return results
 

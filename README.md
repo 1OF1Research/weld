@@ -13,14 +13,16 @@ daemon, no database, no account, no phone-home.
 ## What it does
 
 - **Senses the machine** on every run: load, memory and swap, every
-  real disk mount, the heaviest processes, the GPU when one is
-  present, failed system units, the tailnet when one is joined, and
-  the Docker daemon's state read as far as the agent's own rights
-  reach.
+  real disk mount, the heaviest processes, an NVIDIA GPU when
+  `nvidia-smi` can read one, failed system units, the tailnet when
+  one is joined, and the Docker daemon's state read as far as the
+  agent's own rights reach.
 - **Greets its services.** A registered service is not pinged — it is
-  spoken to, and its own greeting is read and compared. A service is
-  called down only when the service itself refuses or answers
-  wrongly; an unreachable seat says unverifiable, never down.
+  spoken to, and its own greeting is read and compared. The answer
+  has three values: up, down, or unverifiable. Down means the port
+  was reached and no right greeting came — a refused connection, a
+  wrong greeting, or silence. A seat that cannot connect at all (a
+  timeout, no route, a wall) says unverifiable, never down.
 - **Keeps a written state.** Every run leaves an atomic `state.json`
   and one compact history line. History fits free-space slopes and
   projects when a disk would cross its guard line — an offer to
@@ -73,10 +75,21 @@ python3 -m weld drift examples/claims.example.json
 python3 -m unittest discover -s tests -v
 ```
 
-Every behaviour is proven on a planted fixture: sparse files priced
-by allocation, classes earned and refused, the root of the
-filesystem refused as a clear target, and the shadow policy removing
-nothing.
+The suite covers planted fixtures for the guarded paths: allocated
+and reclaimable bytes (sparse files, hard links inside and outside a
+candidate, symlinks, a scan that cannot be read whole staying
+unmeasured), a fresh matching measurement required before removal,
+classes earned and refused, the root of the filesystem refused as a
+clear target, a real shadow candidate recorded and kept, an atomic
+state round trip, and service greetings read as up, down, or
+unverifiable. The wider sensing reads, the census, the slopes, and
+the drift check have no fixture tests yet; they are described above
+as functions, not as proven behaviour.
+
+Two limits stand in the open. Removal is path-based, so a narrow
+race remains between the fresh measurement and the removal itself.
+Allocated bytes come from the filesystem's own block accounting,
+whose meaning varies by filesystem, tmpfs among them.
 
 ## Licence
 

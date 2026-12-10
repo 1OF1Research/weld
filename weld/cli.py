@@ -32,14 +32,30 @@ def _gb(n):
     return "%.1f GB" % (n / (1024 ** 3)) if n is not None else "?"
 
 
+def _service_names(services, status):
+    # State written before the three-valued status carries only up.
+    def status_of(svc):
+        if svc.get("status"):
+            return svc["status"]
+        return "up" if svc.get("up") else "down"
+    return [s["name"] for s in services if status_of(s) == status]
+
+
+def _print_services(services, prefix=""):
+    down = _service_names(services, "down")
+    print("%sservices down: %s"
+          % (prefix, ", ".join(down) if down else "none"))
+    unverifiable = _service_names(services, "unverifiable")
+    if unverifiable:
+        print("services unverifiable: %s" % ", ".join(unverifiable))
+
+
 def cmd_run():
     home = _home()
     sensed = sense.sense_all(home)
     state.write_state(home, sensed)
     state.append_history(home, sensed)
-    down = [s["name"] for s in sensed["services"] if not s["up"]]
-    print("weld: state written; services down: %s"
-          % (", ".join(down) if down else "none"))
+    _print_services(sensed["services"], "weld: state written; ")
     return 0
 
 
@@ -59,8 +75,7 @@ def cmd_summary():
     if s["gpu"].get("present"):
         print("gpu: %s, %s C" % (s["gpu"]["name"],
                                  s["gpu"]["temperature_c"]))
-    down = [x["name"] for x in s["services"] if not x["up"]]
-    print("services down: %s" % (", ".join(down) if down else "none"))
+    _print_services(s["services"])
     print("failed units: %s" % (s["failed_units"].get("count")
                                 if s["failed_units"].get("supported")
                                 else "n/a"))

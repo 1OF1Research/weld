@@ -1,4 +1,4 @@
-"""Planted-fixture tests: every claim is proven on a case built for it.
+"""Planted-fixture tests for state, classes, guards, and shadow mode.
 
 Run:  python3 -m unittest discover -s tests -v
 """
@@ -107,13 +107,17 @@ class TestClearGuards(Fixture):
 
 class TestDiskPolicyShape(Fixture):
     def test_shadow_records_and_removes_nothing(self):
-        plant = os.path.join(self.tmp, "plant.txt")
-        with open(plant, "w") as fh:
-            fh.write("standing\n")
-        record = diskpolicy.run(self.home, live=False,
-                                maint_free=10 ** 18)
-        self.assertIn(record["tier"],
-                      ("none", "maintenance", "emergency", "critical"))
+        # A real candidate: measured whole, reclaimable, unheld, and
+        # wanted by the pass. Shadow mode must record it and keep it.
+        plant = os.path.join(self.tmp, "plant.bin")
+        with open(plant, "wb") as fh:
+            fh.write(b"x" * 100000)
+        actions = []
+        gained = diskpolicy._clear_from([plant], set(), actions,
+                                        live=False, need_bytes=10 ** 9,
+                                        label="tmp")
+        self.assertGreater(gained, 0)
+        self.assertEqual([a["path"] for a in actions], [plant])
         self.assertTrue(os.path.exists(plant))
 
 
